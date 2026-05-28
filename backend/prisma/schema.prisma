@@ -1,0 +1,279 @@
+generator client {
+  provider = "prisma-client-js"
+  engineType = "binary"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+enum WorkflowStatus {
+  ACTIVE
+  INACTIVE
+  DRAFT
+}
+
+enum ExecutionStatus {
+  PENDING
+  RUNNING
+  SUCCESS
+  FAILED
+  CANCELLED
+}
+
+enum NodeType {
+  TRIGGER
+  AI_PROCESS
+  DELAY
+  EMAIL
+  TELEGRAM
+  CONDITION
+  DATABASE
+  WEBHOOK
+}
+
+enum IntegrationStatus {
+  CONNECTED
+  DISCONNECTED
+  ERROR
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+}
+
+enum BotStep {
+  START
+  CHOOSE_SERVICE
+  CHOOSE_MASTER
+  CHOOSE_DATE
+  CHOOSE_TIME
+  COLLECT_NAME
+  COLLECT_PHONE
+  CONFIRM
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String
+  passwordHash String
+  role         Role         @default(USER)
+  avatarUrl    String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  workflows    Workflow[]
+  apiKeys      ApiKey[]
+  integrations Integration[]
+  services     Service[]
+  masters      Master[]
+  availabilityRules AvailabilityRule[]
+  bookings     Booking[]
+  botSessions  BotSession[]
+
+  @@map("users")
+}
+
+model Workflow {
+  id          String         @id @default(cuid())
+  name        String
+  description String?
+  status      WorkflowStatus @default(DRAFT)
+  userId      String
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nodes       WorkflowNode[]
+  executions  Execution[]
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  lastRunAt   DateTime?
+  runCount    Int            @default(0)
+
+  @@map("workflows")
+}
+
+model WorkflowNode {
+  id         String   @id @default(cuid())
+  workflowId String
+  workflow   Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  type       NodeType
+  label      String
+  positionX  Float    @default(0)
+  positionY  Float    @default(0)
+  config     Json     @default("{}")
+  nextNodes  String[] @default([])
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("workflow_nodes")
+}
+
+model Execution {
+  id         String          @id @default(cuid())
+  workflowId String
+  workflow   Workflow        @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  status     ExecutionStatus @default(PENDING)
+  startedAt  DateTime        @default(now())
+  finishedAt DateTime?
+  duration   Int?
+  error      String?
+  logs       Log[]
+  inputData  Json            @default("{}")
+  outputData Json            @default("{}")
+
+  @@map("executions")
+}
+
+model Log {
+  id          String    @id @default(cuid())
+  executionId String
+  execution   Execution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  level       String    @default("info")
+  message     String
+  nodeId      String?
+  nodeType    NodeType?
+  data        Json      @default("{}")
+  createdAt   DateTime  @default(now())
+
+  @@map("logs")
+}
+
+model Integration {
+  id        String            @id @default(cuid())
+  userId    String
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  name      String
+  status    IntegrationStatus @default(DISCONNECTED)
+  config    Json              @default("{}")
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  @@map("integrations")
+}
+
+model ApiKey {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  key       String   @unique
+  lastUsed  DateTime?
+  createdAt DateTime @default(now())
+
+  @@map("api_keys")
+}
+
+model Service {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  durationMin Int      @default(60)
+  price       Int?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  masterLinks MasterService[]
+  bookings    Booking[]
+
+  @@unique([userId, name])
+  @@map("services")
+}
+
+model Master {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  services         MasterService[]
+  availability     AvailabilityRule[]
+  bookings         Booking[]
+
+  @@unique([userId, name])
+  @@map("masters")
+}
+
+model MasterService {
+  id        String   @id @default(cuid())
+  masterId  String
+  serviceId String
+  master    Master   @relation(fields: [masterId], references: [id], onDelete: Cascade)
+  service   Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([masterId, serviceId])
+  @@map("master_services")
+}
+
+model AvailabilityRule {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  masterId     String
+  master       Master   @relation(fields: [masterId], references: [id], onDelete: Cascade)
+  dayOfWeek    Int      // 0=Sun ... 6=Sat
+  startTimeMin Int      // minutes from 00:00
+  endTimeMin   Int      // minutes from 00:00
+  slotStepMin  Int      @default(30)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([userId, masterId, dayOfWeek])
+  @@map("availability_rules")
+}
+
+model Booking {
+  id             String        @id @default(cuid())
+  userId         String
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  serviceId      String
+  service        Service       @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  masterId       String?
+  master         Master?       @relation(fields: [masterId], references: [id], onDelete: SetNull)
+  status         BookingStatus @default(CONFIRMED)
+  startAt        DateTime
+  endAt          DateTime
+  clientName     String
+  clientPhone    String
+  clientComment  String?
+  telegramChatId String?
+  telegramUserId String?
+  reminded24hAt  DateTime?
+  reminded1hAt   DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([userId, startAt])
+  @@index([userId, telegramChatId])
+  @@map("bookings")
+}
+
+model BotSession {
+  id             String   @id @default(cuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  telegramChatId String
+  telegramUserId String?
+  step           BotStep  @default(START)
+  payload        Json     @default("{}")
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([userId, telegramChatId])
+  @@index([expiresAt])
+  @@map("bot_sessions")
+}
